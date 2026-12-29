@@ -220,8 +220,7 @@ struct Renderer {
 
     // Part 2 adds: BuildMesh, Draw, Present, Show and Hide.
 };
-
-// ===== renderer.h part 2: easing, genie mesh, draw, play =====
+// ===== renderer.h part 2: easing, six animation styles, draw, play =====
 
 static float Clamp01(float x) { return x < 0 ? 0 : (x > 1 ? 1 : x); }
 static float Lerp(float a, float b, float t) { return a + (b - a) * t; }
@@ -239,40 +238,100 @@ static float EaseValue(int style, float t) {
     return 1.0f - u * u * u;
 }
 
-// style: 0 genie flow, 1 expand as a flat box
-// Rows next to the icon leave first, the far rows follow.
+// Animation styles. The same style plays forward to open or restore,
+// and backward to close or minimize.
+//   0 flow: a stream leaves the icon, then widens (WindowFX flow)
+//   1 narrow flow: a thinner, slower stream
+//   2 black hole: the window spirals out of the icon point
+//   3 expand box: the whole window grows flat from the icon
+//   4 corners: the corners leave one after another
+//   5 curtain: the window opens like a curtain, left to right
+static const int STYLE_COUNT = 6;
+
 static void RendererBuildMesh(Renderer& r, float p, const RECT& icon, const RECT& win,
                               int style, int easing, RVertex* v) {
-    float ix = (icon.left + icon.right) * 0.5f - r.monX;
-    float iy = (icon.top + icon.bottom) * 0.5f - r.monY;
-    float iw = (float)(icon.right - icon.left);
+    float il = (float)(icon.left - r.monX), it = (float)(icon.top - r.monY);
+    float iw = (float)(icon.right - icon.left), ih = (float)(icon.bottom - icon.top);
+    float ix = il + iw * 0.5f, iy = it + ih * 0.5f;
     float wl = (float)(win.left - r.monX), wt = (float)(win.top - r.monY);
     float ww = (float)(win.right - win.left), wh = (float)(win.bottom - win.top);
     float wx = wl + ww * 0.5f;
-
     bool iconAbove = iy < wt + wh * 0.5f;   // dock on the top edge: window grows downward
-    float nearY = iconAbove ? wt : wt + wh;
-    float farY  = iconAbove ? wt + wh : wt;
-    const float delay = 0.6f;
+
+    // farthest window corner from the icon, used by the black hole delay
+    float maxDist = 1.0f;
+    float cxs[2] = { wl, wl + ww }, cys[2] = { wt, wt + wh };
+    for (int a = 0; a < 2; a++)
+        for (int b = 0; b < 2; b++) {
+            float dx = cxs[a] - ix, dy = cys[b] - iy;
+            float d = sqrtf(dx * dx + dy * dy);
+            if (d > maxDist) maxDist = d;
+        }
 
     for (int j = 0; j <= GRID_ROWS; j++) {
-        float s = (float)j / GRID_ROWS;     // 0 at the icon side, 1 at the far side
-        float q = (style == 0) ? Clamp01(p * (1.0f + delay) - s * delay) : Clamp01(p);
-        float e = EaseValue(easing, q);
-        float y = Lerp(iy, Lerp(nearY, farY, s), e);
-        float wf = (style == 0) ? e * e : e; // the stream stays narrow for longer
-        float wd = Lerp(iw, ww, wf);
-        float cx = Lerp(ix, wx, e);
-        float tv = iconAbove ? s : 1.0f - s;
+        float s = (float)j / GRID_ROWS;          // 0 at the icon side, 1 at the far side
+        float tv = iconAbove ? s : 1.0f - s;     // picture row, 0 is the window top
         for (int i = 0; i <= GRID_COLS; i++) {
             float c = (float)i / GRID_COLS;
-            v->x = cx - wd * 0.5f + wd * c;
+            float fx = wl + ww * c, fy = wt + wh * tv;   // where this point ends up
+            float x, y, e, q;
+
+            if (style <= 1) {                    // flow and narrow flow
+                float d = (style == 0) ? 0.6f : 0.9f;
+                q = Clamp01(p * (1.0f + d) - s * d);
+                e = EaseValue(easing, q);
+                float wf = (style == 0) ? e * e : e * e * e;
+                float wd = Lerp(iw, ww, wf);
+                float cx = Lerp(ix, wx, e);
+                x = cx - wd * 0.5f + wd * c;
+                y = Lerp(iy, fy, e);
+            } else if (style == 2) {             // black hole
+                float dx = fx - ix, dy = fy - iy;
+                float dist = sqrtf(dx * dx + dy * dy) / maxDist;
+                q = Clamp01(p * 1.5f - dist * 0.5f);
+                e = EaseValue(easing, q);
+                float px = Lerp(ix, fx, e) - ix, py = Lerp(iy, fy, e) - iy;
+                float a = (1.0f - Clamp01(e)) * 0.9f * (1.0f - dist * 0.5f);
+                float ca = cosf(a), sa = sinf(a);
+                x = ix + px * ca - py * sa;
+                y = iy + px * sa + py * ca;
+            } else if (style == 3) {             // expand box
+                e = EaseValue(easing, p);
+                x = Lerp(il + iw * c, fx, e);
+                y = Lerp(it + ih * tv, fy, e);
+            } else if (style == 4) {             // corners
+                q = Clamp01(p * 1.6f - (c + tv) * 0.3f);
+                e = EaseValue(easing, q);
+                x = Lerp(il + iw * c, fx, e);
+                y = Lerp(it + ih * tv, fy, e);
+            } else {                             // curtain
+                q = Clamp01(p * 1.7f - c * 0.7f);
+                e = EaseValue(easing, q);
+                x = Lerp(ix + (c - 0.5f) * iw, fx, e);
+                y = Lerp(iy + (tv - 0.5f) * ih, fy, e);
+            }
+            v->x = x;
             v->y = y;
             v->u = c;
             v->v = tv;
             v++;
         }
     }
+}
+
+// The window can twist over itself, so the triangles must show from both sides.
+static ID3D11RasterizerState* g_rs = nullptr;
+static ID3D11Device* g_rsDev = nullptr;
+static ID3D11RasterizerState* NoCullState(Renderer& r) {
+    if (g_rs && g_rsDev == r.dev.Get()) return g_rs;
+    if (g_rs) { g_rs->Release(); g_rs = nullptr; }
+    D3D11_RASTERIZER_DESC rd = {};
+    rd.FillMode = D3D11_FILL_SOLID;
+    rd.CullMode = D3D11_CULL_NONE;
+    rd.DepthClipEnable = TRUE;
+    r.dev->CreateRasterizerState(&rd, &g_rs);
+    g_rsDev = r.dev.Get();
+    return g_rs;
 }
 
 // Draws one frame. p is progress from 0 (at the icon) to 1 (full window).
@@ -295,6 +354,7 @@ static bool RendererDraw(Renderer& r, float p, const RECT& icon, const RECT& win
     r.ctx->ClearRenderTargetView(r.rtv.Get(), clear);
     D3D11_VIEWPORT vp = { 0, 0, (float)r.W, (float)r.H, 0, 1 };
     r.ctx->RSSetViewports(1, &vp);
+    r.ctx->RSSetState(NoCullState(r));
     r.ctx->OMSetBlendState(r.blend.Get(), nullptr, 0xffffffff);
 
     UINT stride = sizeof(RVertex), off = 0;
@@ -320,7 +380,8 @@ static void RendererShow(Renderer& r) {
 }
 static void RendererHide(Renderer& r) { ShowWindow(r.wnd, SW_HIDE); }
 
-// Plays the whole animation. opening true: icon to window. false: window back to icon.
+// Plays the whole animation. opening true: icon to window (open, restore).
+// opening false: window back to icon (close, minimize).
 // Returns false if the device was lost, so the caller can rebuild it and skip this one.
 static bool RendererPlay(Renderer& r, const RECT& icon, const RECT& win,
                          int style, int easing, int ms, bool opening) {
