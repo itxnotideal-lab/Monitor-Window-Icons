@@ -2,7 +2,7 @@
 // @id              monitor-window-icons
 // @name            Monitor Window Icons
 // @description     A frosted glass dock of window icons that glides in on the monitor the mouse enters
-// @version         0.4
+// @version         0.5
 // @include         windhawk.exe
 // @compilerOptions -luser32 -lgdi32 -lgdiplus -lshell32 -ldwmapi -lshcore
 // ==/WindhawkMod==
@@ -67,17 +67,59 @@
 - showBorder: true
   $name: Thin light border
 - openAnimation: true
-  $name: Grow animation when you click an icon
-  $description: The window grows out of its icon.
-- openDuration: 320
-  $name: Grow animation length (milliseconds)
+  $name: Animation when you click an icon
+  $description: The window comes out of its icon.
+- openDuration: 450
+  $name: Open animation length (milliseconds)
 - hoverZoom: 15
   $name: Icon zoom under the mouse (%)
-- openStyle: stretch
+- openStyle: flow
   $name: Open animation style
+  $description: The GPU styles work in the standalone app only. In the Windhawk mod every style except Classic plays as the classic stretched animation.
   $options:
-  - stretch: Stretched (the window bends out of its icon)
-  - box: Box (the window grows flat out of its icon)
+  - flow: Flow (a stream leaves the icon, then widens)
+  - narrow: Narrow Flow (a thinner, slower stream)
+  - hole: Black Hole (the window spirals out of the icon)
+  - box: Expand Box (the window grows flat)
+  - corners: Corners (the corners leave one after another)
+  - curtain: Curtain (opens from left to right)
+  - classic: Classic (the old stretched style)
+- openEasing: smooth
+  $name: Open easing
+  $description: Standalone app only.
+  $options:
+  - smooth: Smooth
+  - spring: Springy, a small overshoot
+  - liquid: Liquid, slow then quick then soft
+- minimizeOnClick: true
+  $name: Click the icon of the front window to send it back
+  $description: Standalone app only. The window goes back into its icon with an animation and minimizes.
+- separateMinimizeStyle: false
+  $name: Use a different style for going back
+  $description: Standalone app only. Off means the open style plays backward.
+- minimizeStyle: flow
+  $name: Going back style
+  $description: Standalone app only.
+  $options:
+  - flow: Flow (a stream leaves the icon, then widens)
+  - narrow: Narrow Flow (a thinner, slower stream)
+  - hole: Black Hole (the window spirals out of the icon)
+  - box: Expand Box (the window grows flat)
+  - corners: Corners (the corners leave one after another)
+  - curtain: Curtain (opens from left to right)
+- minimizeEasing: smooth
+  $name: Going back easing
+  $description: Standalone app only.
+  $options:
+  - smooth: Smooth
+  - spring: Springy, a small overshoot
+  - liquid: Liquid, slow then quick then soft
+- minimizeDuration: 350
+  $name: Going back length (milliseconds)
+  $description: Standalone app only.
+- effectOffApps: ""
+  $name: Apps without the effect
+  $description: Exe names separated by commas, for example notepad.exe, code.exe
 */
 // ==/WindhawkModSettings==
 
@@ -89,7 +131,14 @@ using std::max;
 #include <dwmapi.h>
 #include <shellscalingapi.h>
 #include <cmath>
+#include <cwctype>
+#include <string>
 #include <vector>
+
+// The GPU renderer exists only in the standalone exe. main.cpp defines MWI_EXE.
+#ifdef MWI_EXE
+#include "renderer.h"
+#endif
 
 using namespace Gdiplus;
 
@@ -103,7 +152,7 @@ struct Config {
     int delay = 45;
     int stay = 2000;
     bool top = true;
-    int zone = 0;           // NEW: 0 whole monitor, 1 half, 2 third, 3 quarter, 4 minimal
+    int zone = 0;           // 0 whole monitor, 1 half, 2 third, 3 quarter, 4 minimal
     int icon = 36;
     int pad = 10;
     int radius = 16;
@@ -113,11 +162,33 @@ struct Config {
     int opacity = 100;
     bool border = true;
     bool openAnim = true;
-    int openDur = 320;
+    int openDur = 450;
     int hoverZoom = 15;
-    int openStyle = 0;
+    int openStyle = 0;      // old GDI+ path: 0 stretched, 1 flat thumbnail box
+    // GPU renderer (exe only)
+    int openGpu = 0;        // 0 flow, 1 narrow, 2 hole, 3 box, 4 corners, 5 curtain, 6 classic
+    int openEase = 0;       // 0 smooth, 1 spring, 2 liquid
+    bool minClick = true;
+    bool minSep = false;
+    int minGpu = 0;
+    int minEase = 0;
+    int minDur = 350;
+    std::wstring offApps;   // lower case, no spaces, comma separated
 };
 static Config cfg;
+
+static int StyleFromName(const wchar_t* s) {
+    if (!wcscmp(s, L"narrow")) return 1;
+    if (!wcscmp(s, L"hole")) return 2;
+    if (!wcscmp(s, L"box")) return 3;
+    if (!wcscmp(s, L"corners")) return 4;
+    if (!wcscmp(s, L"curtain")) return 5;
+    if (!wcscmp(s, L"classic") || !wcscmp(s, L"stretch")) return 6;
+    return 0;
+}
+static int EaseFromName(const wchar_t* s) {
+    return !wcscmp(s, L"spring") ? 1 : (!wcscmp(s, L"liquid") ? 2 : 0);
+}
 
 static void LoadSettings() {
     Config c;
@@ -136,13 +207,48 @@ static void LoadSettings() {
     c.openAnim = Wh_GetIntSetting(L"openAnimation") != 0;
     c.openDur = std::clamp((int)Wh_GetIntSetting(L"openDuration"), 80, 2000);
     c.hoverZoom = std::clamp((int)Wh_GetIntSetting(L"hoverZoom"), 0, 50);
-    { PCWSTR os = Wh_GetStringSetting(L"openStyle"); c.openStyle = !wcscmp(os, L"box") ? 1 : 0; Wh_FreeStringSetting(os); }
+    {
+        PCWSTR os = Wh_GetStringSetting(L"openStyle");
+        c.openGpu = StyleFromName(os);
+#ifdef MWI_EXE
+        c.openStyle = 0;    // the exe always uses the photo path, then picks GPU or classic
+#else
+        c.openStyle = !wcscmp(os, L"box") ? 1 : 0;
+#endif
+        Wh_FreeStringSetting(os);
+    }
+    {
+        PCWSTR es = Wh_GetStringSetting(L"openEasing");
+        c.openEase = EaseFromName(es);
+        Wh_FreeStringSetting(es);
+    }
+    c.minClick = Wh_GetIntSetting(L"minimizeOnClick") != 0;
+    c.minSep = Wh_GetIntSetting(L"separateMinimizeStyle") != 0;
+    {
+        PCWSTR ms = Wh_GetStringSetting(L"minimizeStyle");
+        c.minGpu = std::min(StyleFromName(ms), 5);
+        Wh_FreeStringSetting(ms);
+        PCWSTR me = Wh_GetStringSetting(L"minimizeEasing");
+        c.minEase = EaseFromName(me);
+        Wh_FreeStringSetting(me);
+    }
+    c.minDur = std::clamp((int)Wh_GetIntSetting(L"minimizeDuration"), 80, 2000);
+    {
+        PCWSTR a = Wh_GetStringSetting(L"effectOffApps");
+        std::wstring t;
+        for (const wchar_t* q = a; q && *q; q++) {
+            if (iswspace(*q)) continue;
+            t += (wchar_t)towlower(*q);
+        }
+        c.offApps = t;
+        Wh_FreeStringSetting(a);
+    }
 
     PCWSTR s = Wh_GetStringSetting(L"position");
     c.top = wcscmp(s, L"bottom") != 0;
     Wh_FreeStringSetting(s);
 
-    // NEW: trigger zone
+    // trigger zone
     s = Wh_GetStringSetting(L"triggerZone");
     c.zone = !wcscmp(s, L"half") ? 1 : (!wcscmp(s, L"third") ? 2 : (!wcscmp(s, L"quarter") ? 3 : (!wcscmp(s, L"minimal") ? 4 : 0)));
     Wh_FreeStringSetting(s);
@@ -211,8 +317,16 @@ static RECT g_mrc;
 static double g_scale = 1.0;
 static int g_w, g_h, g_x, g_y;
 static bool g_wasInZone;
-static bool g_zoneArmed = true;   // NEW: the dock may show again only after the mouse visits another monitor
-static HMONITOR g_lastMonSeen;   // NEW: was the mouse inside the trigger zone on the last tick
+static bool g_zoneArmed = true;   // the dock may show again only after the mouse visits another monitor
+static HMONITOR g_lastMonSeen;
+
+#ifdef MWI_EXE
+// GPU animation state (exe only)
+static Renderer* g_gpu = nullptr;
+static bool g_gpuOn = false;
+static int g_gpuMode = 0;         // 1 window comes out of its icon, 2 window goes back into its icon
+static int g_gpuStyle = 0, g_gpuEase = 0, g_gpuDur = 450;
+#endif
 
 static double Clamp01(double v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
 
@@ -259,7 +373,7 @@ static Bitmap* BitmapFor(HWND w) {
     if (SendMessageTimeoutW(w, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG, 50, &r) && r)
         return IconBitmap((HICON)r, false);
     HICON h = (HICON)GetClassLongPtrW(w, GCLP_HICON);
-    if (!h) h = LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
+    if (!h) h = LoadIconW(nullptr, IDI_APPLICATION);
     return IconBitmap(h, false);
 }
 
@@ -294,6 +408,31 @@ static void HideAll() {
     ShowWindow(g_bar, SW_HIDE);
     ShowWindow(g_back, SW_HIDE);
     g_active = false;
+}
+
+// true if the exe of this window is in the "Apps without the effect" list
+static bool AppOff(HWND w) {
+    if (cfg.offApps.empty()) return false;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!p) return false;
+    wchar_t path[MAX_PATH]; DWORD n = MAX_PATH;
+    BOOL ok = QueryFullProcessImageNameW(p, 0, path, &n);
+    CloseHandle(p);
+    if (!ok) return false;
+    const wchar_t* base = path;
+    for (const wchar_t* q = path; *q; q++) if (*q == (wchar_t)92) base = q + 1;
+    std::wstring name = base;
+    for (auto& ch : name) ch = (wchar_t)towlower(ch);
+    size_t pos = 0;
+    while (pos <= cfg.offApps.size()) {
+        size_t e = cfg.offApps.find(L',', pos);
+        if (e == std::wstring::npos) e = cfg.offApps.size();
+        if (cfg.offApps.substr(pos, e - pos) == name) return true;
+        pos = e + 1;
+    }
+    return false;
 }
 
 // ---------- click and open animation ----------
@@ -408,7 +547,6 @@ static bool CaptureWindow(HWND w, RECT rc) {
     g_warp = new Bitmap(cw, ch, cw * 4, PixelFormat32bppPARGB, (BYTE*)bits); g_warpWin = w;
     return true;
 }
-
 // the window flies out of its icon: the four corners leave one after another, so the shape bends
 static void RenderWarp(double p) {
     bool tl = cfg.top;
@@ -528,15 +666,149 @@ static void PreCapture(HWND w) {
     }
 }
 
+#ifdef MWI_EXE
+// ---------- GPU animation helpers (exe only) ----------
+static void GpuDrop() {
+    if (!g_gpu) return;
+    if (g_gpu->wnd) DestroyWindow(g_gpu->wnd);
+    delete g_gpu;
+    g_gpu = nullptr;
+}
+
+// one renderer per monitor, kept between animations
+static bool GpuEnsure() {
+    if (g_gpu && g_gpu->monX == g_mrc.left && g_gpu->monY == g_mrc.top &&
+        g_gpu->W == g_mrc.right - g_mrc.left && g_gpu->H == g_mrc.bottom - g_mrc.top)
+        return true;
+    GpuDrop();
+    Renderer* r = new Renderer();
+    if (!r->Init(GetModuleHandleW(nullptr), g_mrc)) {
+        if (r->wnd) DestroyWindow(r->wnd);
+        delete r;
+        return false;
+    }
+    g_gpu = r;
+    return true;
+}
+
+// copies the window part of the photo (without the shadow) to the GPU
+static bool GpuSetPicture() {
+    if (!g_gpu || !g_warpDib) return false;
+    BITMAP bm = {};
+    if (!GetObjectW(g_warpDib, sizeof(bm), &bm) || !bm.bmBits) return false;
+    if (g_sx < 0 || g_sy < 0 || g_sw < 2 || g_sh < 2 ||
+        g_sx + g_sw > bm.bmWidth || g_sy + g_sh > bm.bmHeight) return false;
+    std::vector<DWORD> buf((size_t)g_sw * g_sh);
+    for (int y = 0; y < g_sh; y++)
+        memcpy(&buf[(size_t)y * g_sw],
+               (const BYTE*)bm.bmBits + (size_t)(g_sy + y) * bm.bmWidthBytes + (size_t)g_sx * 4,
+               (size_t)g_sw * 4);
+    return g_gpu->SetPicture(buf.data(), g_sw, g_sh, g_sw * 4);
+}
+
+static RECT IconRectFor(int idx) {
+    double S = g_scale;
+    int ix = g_x + (int)((cfg.pad + idx * (cfg.icon + cfg.pad)) * S);
+    int iy = g_y + (int)((g_h - cfg.icon * S) / 2);
+    RECT r = { ix, iy, ix + (int)(cfg.icon * S), iy + (int)(cfg.icon * S) };
+    return r;
+}
+
+static void GpuStop() {
+    if (g_gpu && g_gpuOn) RendererHide(*g_gpu);
+    g_gpuOn = false;
+    g_gpuMode = 0;
+}
+#endif
+
 static void StopAnim() {
     if (g_th) { DwmUnregisterThumbnail(g_th); g_th = nullptr; }
     if (g_ov) ShowWindow(g_ov, SW_HIDE); if (g_ov2) ShowWindow(g_ov2, SW_HIDE); if (g_aphase) FreeWarp(); UnhideTarget();
+#ifdef MWI_EXE
+    GpuStop();
+#endif
     FreeCanvas();
     g_aphase = 0;
 }
 
+#ifdef MWI_EXE
+// Starts the GPU animation. mode 1: the window comes out of its icon. mode 2: it goes back into it.
+// The photo must already be in g_warp, with g_sx, g_sy, g_sw, g_sh set.
+static bool GpuBegin(HWND w, int idx, const RECT& to, int mode) {
+    if (!GpuEnsure() || !GpuSetPicture()) return false;
+    g_from = IconRectFor(idx);
+    g_to = to;
+    g_target = w;
+    g_gpuMode = mode;
+    bool own = (mode == 2 && cfg.minSep);
+    g_gpuStyle = own ? cfg.minGpu : cfg.openGpu;
+    if (g_gpuStyle > 5) g_gpuStyle = 0;
+    g_gpuEase = own ? cfg.minEase : cfg.openEase;
+    g_gpuDur = own ? cfg.minDur : cfg.openDur;
+    // first frame at once, so the overlay is already there when the real window changes
+    float p0 = (mode == 1) ? 0.0f : 1.0f;
+    if (!RendererDraw(*g_gpu, p0, g_from, g_to, g_gpuStyle, g_gpuEase)) { GpuDrop(); return false; }
+    RendererShow(*g_gpu);
+    g_gpuOn = true;
+    g_at0 = GetTickCount64();
+    g_aphase = 1;
+    return true;
+}
+
+// one step of the GPU animation, called on every timer tick
+static void GpuStep() {
+    double t = (double)(GetTickCount64() - g_at0);
+    if (g_aphase == 2) {
+        if (t > 90) StopAnim();
+        return;
+    }
+    double p = Clamp01(t / g_gpuDur);
+    float draw = (float)(g_gpuMode == 1 ? p : 1.0 - p);
+    if (!g_gpu || !RendererDraw(*g_gpu, draw, g_from, g_to, g_gpuStyle, g_gpuEase)) {
+        // the GPU device was lost: skip the animation, but still do what the click meant
+        HWND w = g_target;
+        int mode = g_gpuMode;
+        StopAnim();
+        GpuDrop();
+        if (mode == 1) Activate(w);
+        return;
+    }
+    if (p >= 1.0) {
+        if (g_gpuMode == 1) Activate(g_target);
+        g_aphase = 2;
+        g_at0 = GetTickCount64();
+    }
+}
+
+static void MinimizeNow(HWND w) {
+    BOOL off = TRUE;
+    DwmSetWindowAttribute(w, 3, &off, sizeof(off));
+    ShowWindow(w, SW_MINIMIZE);
+    off = FALSE;
+    DwmSetWindowAttribute(w, 3, &off, sizeof(off));
+}
+
+// the window goes back into its icon and minimizes
+static void StartMinimize(HWND w, int idx) {
+    StopAnim();
+    if (AppOff(w) || !cfg.openAnim) { ShowWindow(w, SW_MINIMIZE); return; }
+    RECT to = {}, wr = {};
+    if (FAILED(DwmGetWindowAttribute(w, DWMWA_EXTENDED_FRAME_BOUNDS, &to, sizeof(to)))) GetWindowRect(w, &to);
+    GetWindowRect(w, &wr);
+    if (CaptureWindow(w, wr)) {
+        g_sx = to.left - wr.left; g_sy = to.top - wr.top; g_sw = to.right - to.left; g_sh = to.bottom - to.top;
+        if (g_sx < 0 || g_sy < 0 || g_sw < 2 || g_sh < 2 || g_sx + g_sw > (int)g_warp->GetWidth() || g_sy + g_sh > (int)g_warp->GetHeight()) {
+            g_sx = 0; g_sy = 0; g_sw = g_warp->GetWidth(); g_sh = g_warp->GetHeight(); to = wr;
+        }
+        if (GpuBegin(w, idx, to, 2)) { MinimizeNow(w); return; }
+    }
+    ShowWindow(w, SW_MINIMIZE);
+}
+#endif
+
 static void StartOpen(HWND w, int idx) {
     StopAnim();
+    if (AppOff(w)) { Activate(w); return; }
     RECT to = {};
     if (IsIconic(w)) {
         WINDOWPLACEMENT wp = { sizeof(wp) };
@@ -573,6 +845,12 @@ static void StartOpen(HWND w, int idx) {
         Activate(w);
         return;
     }
+#ifdef MWI_EXE
+    // GPU styles: the exe bends the photo on the graphics card. Classic keeps the old path.
+    if (warped && cfg.openGpu < 6) {
+        if (GpuBegin(w, idx, to, 1)) return;
+    }
+#endif
     g_th = th;
     double S = g_scale;
     int ix = g_x + (int)((cfg.pad + idx * (cfg.icon + cfg.pad)) * S);
@@ -585,6 +863,9 @@ static void StartOpen(HWND w, int idx) {
 }
 
 static void StepAnim() {
+#ifdef MWI_EXE
+    if (g_gpuOn) { GpuStep(); return; }
+#endif
     double dur = cfg.openDur;
     double t = (double)(GetTickCount64() - g_at0);
     if (g_aphase == 2) {
@@ -622,6 +903,17 @@ static void OnClick() {
     g_suppress = true;
     double k = cfg.anim ? cfg.speed / 100.0 : 1000.0;
     g_t0 = GetTickCount64() - (ULONGLONG)(480 / k + cfg.stay);
+#ifdef MWI_EXE
+    // a second click on the icon of the front window sends it back into its icon
+    if (cfg.minClick) {
+        HWND fg = GetForegroundWindow();
+        HWND win = g_wins[i];
+        if (fg && IsWindow(win) && !IsIconic(win) && GetAncestor(fg, GA_ROOT) == win) {
+            StartMinimize(win, i);
+            return;
+        }
+    }
+#endif
     StartOpen(g_wins[i], i);
 }
 // ---------- drawing ----------
@@ -764,7 +1056,7 @@ static LRESULT CALLBACK BarProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, m, wp, lp);
 }
 
-// NEW: Tick now respects the trigger zone
+// Tick respects the trigger zone
 static void Tick() {
     POINT pt; GetCursorPos(&pt);
     HMONITOR m = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
@@ -818,6 +1110,9 @@ static DWORD WINAPI Worker(LPVOID) {
     }
     DestroyWindow(g_bar);
     StopAnim(); FreePre(); DestroyWindow(g_ov2); DestroyWindow(g_ov); DestroyWindow(g_back);
+#ifdef MWI_EXE
+    GpuDrop();
+#endif
     UnregisterClassW(L"MWIBar", wc.hInstance);
     ClearIcons();
     GdiplusShutdown(token);
