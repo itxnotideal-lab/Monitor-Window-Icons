@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Monitor Window Icons Settings</title>
+<style>
+  * { box-sizing:border-box; }
+  html,body { height:100%; margin:0; }
+  body { font-family:"Segoe UI",Arial,sans-serif; background:#1f1f1f; color:#eee; display:flex; user-select:none; }
+  .side { width:210px; background:#191919; padding:14px 8px; flex-shrink:0; }
+  .side .brand { font-size:13px; color:#aaa; padding:6px 12px 14px; }
+  .side .item { padding:10px 12px; border-radius:6px; margin-bottom:4px; cursor:pointer; color:#ccc; border-left:3px solid transparent; }
+  .side .item:hover { background:#242424; }
+  .side .item.sel { background:#2d2d2d; color:#fff; border-left-color:#e8735a; }
+  .main { flex:1; display:flex; flex-direction:column; background:#262626; min-width:0; }
+  .content { flex:1; overflow:auto; padding:22px 28px; }
+  h2 { margin:0 0 16px; font-weight:600; }
+  h3 { margin:22px 0 10px; font-weight:600; font-size:14px; color:#bbb; }
+  .row { background:#2f2f2f; border-radius:8px; padding:12px 16px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center; gap:16px; }
+  .row .t { font-size:14px; } .row .d { font-size:12px; color:#999; margin-top:2px; }
+  .tog { width:44px; height:22px; border-radius:11px; background:#555; position:relative; cursor:pointer; flex-shrink:0; }
+  .tog.on { background:#e8735a; }
+  .tog::after { content:''; position:absolute; top:3px; left:3px; width:16px; height:16px; border-radius:50%; background:#111; transition:.15s; }
+  .tog.on::after { left:25px; }
+  select, input[type=number], input[type=text] { background:#1b1b1b; color:#eee; border:1px solid #555; border-radius:6px; padding:6px 8px; width:230px; font-family:inherit; }
+  select:focus, input:focus { outline:none; border-color:#e8735a; }
+  .swatch { display:inline-block; width:22px; height:22px; border-radius:5px; border:1px solid #666; vertical-align:middle; margin-right:8px; }
+  .bar { padding:12px 28px; border-top:1px solid #383838; display:flex; justify-content:space-between; align-items:center; background:#222; }
+  .msg { font-size:13px; color:#8bd18b; opacity:0; transition:opacity .3s; }
+  .btns { display:flex; gap:10px; }
+  .btn { padding:8px 24px; border-radius:6px; border:1px solid #555; background:#2f2f2f; color:#eee; cursor:pointer; font-family:inherit; }
+  .btn:hover { background:#383838; }
+  .btn.pri { background:#e8735a; border-color:#e8735a; color:#000; font-weight:600; }
+  .btn.pri:hover { background:#f08a73; }
+  .page { display:none; } .page.show { display:block; }
+</style>
+</head>
+<body>
+<div class="side" id="side">
+  <div class="brand">Monitor Window Icons</div>
+</div>
+<div class="main">
+  <div class="content" id="content"></div>
+  <div class="bar">
+    <div class="msg" id="msg">Applied</div>
+    <div class="btns"><button class="btn" id="reset">Reset to defaults</button><button class="btn pri" id="apply">Apply</button></div>
+  </div>
+</div>
+
+<script>
+// Each setting: key, label, type (bool/int/text/select), default, optional hint, options
+const PAGES = [
+ { name:'Dock', items:[
+  {k:'position', l:'Where the dock sits', t:'select', d:'top', o:[['top','Top centre'],['bottom','Bottom centre']]},
+  {k:'triggerZone', l:'Trigger zone', h:'Where the mouse must be on a monitor to show the dock. Measured from the dock edge.', t:'select', d:'whole', o:[['whole','Whole monitor (as soon as the mouse enters)'],['half','Half of the monitor height (50%)'],['third','One third of the monitor height (33%)'],['quarter','One quarter of the monitor height (25%)']]},
+  {k:'stayTime', l:'Time on screen (milliseconds)', t:'int', d:2000},
+  {k:'iconSize', l:'Icon size (px)', t:'int', d:36},
+  {k:'spacing', l:'Space between icons (px)', t:'int', d:10},
+  {k:'hoverZoom', l:'Icon zoom under the mouse (%)', t:'int', d:15}
+ ]},
+ { name:'Animation', items:[
+  {k:'animations', l:'Glide, fade and grow animations', t:'bool', d:true},
+  {k:'animationStyle', l:'Animation style', t:'select', d:'smooth', o:[['smooth','Smooth glide'],['spring','Springy, a small overshoot'],['liquid','Liquid, a soft wobble at the end']]},
+  {k:'animationSpeed', l:'Animation speed (%)', h:'50 is twice as slow, 200 is twice as fast', t:'int', d:100},
+  {k:'slideDistance', l:'Glide distance (px)', h:'0 means no glide', t:'int', d:60},
+  {k:'iconStartSize', l:'Icon start size (%)', t:'int', d:30},
+  {k:'iconDelay', l:'Delay between icons (milliseconds)', t:'int', d:45}
+ ]},
+ { name:'Glass', items:[
+  {k:'glassStyle', l:'Glass style', t:'select', d:'acrylic', o:[['acrylic','Frosted glass (acrylic)'],['blur','Plain blur'],['none','No blur, solid tint']]},
+  {k:'tintColor', l:'Tint colour (hex, like 1C1C1E)', t:'text', d:'1C1C1E', sw:true},
+  {k:'tintStrength', l:'Tint strength (0 to 100)', h:'Lower is more see-through', t:'int', d:45},
+  {k:'overallOpacity', l:'Overall opacity (20 to 100)', t:'int', d:100},
+  {k:'cornerRadius', l:'Corner roundness (px)', t:'int', d:16},
+  {k:'showBorder', l:'Thin light border', t:'bool', d:true}
+ ]},
+ { name:'Open animation', items:[
+  {k:'openAnimation', l:'Grow animation when you click an icon', h:'The window grows out of its icon', t:'bool', d:true},
+  {k:'openStyle', l:'Open animation style', t:'select', d:'stretch', o:[['stretch','Stretched (the window bends out of its icon)'],['box','Box (the window grows flat out of its icon)']]},
+  {k:'openDuration', l:'Grow animation length (milliseconds)', t:'int', d:320}
+ ]}
+];
+
+// Current values. The app fills these in through window.loadSettings(obj).
+const VALUES = {};
+PAGES.forEach(p => p.items.forEach(i => { if (i.k) VALUES[i.k] = i.d; }));
+
+function tintCss() {
+  const h = String(VALUES.tintColor || '').replace('#', '');
+  return /^[0-9a-fA-F]{6}$/.test(h) ? '#' + h : '#1C1C1E';
+}
+
+function build() {
+  const side = document.getElementById('side');
+  const content = document.getElementById('content');
+  const scrollTop = content.scrollTop;
+  side.querySelectorAll('.item').forEach(e => e.remove());
+  content.innerHTML = '';
+  PAGES.forEach((p, idx) => {
+    const nav = document.createElement('div');
+    nav.className = 'item' + (idx === window.curPage ? ' sel' : '');
+    nav.textContent = p.name;
+    nav.onclick = () => { window.curPage = idx; build(); };
+    side.appendChild(nav);
+    const page = document.createElement('div');
+    page.className = 'page' + (idx === window.curPage ? ' show' : '');
+    page.innerHTML = `<h2>${p.name}</h2>`;
+    p.items.forEach(i => {
+      const row = document.createElement('div');
+      row.className = 'row';
+      const left = document.createElement('div');
+      const sw = i.sw ? `<span class="swatch" id="tintSw" style="background:${tintCss()}"></span>` : '';
+      left.innerHTML = `<div class="t">${sw}${i.l}</div>` + (i.h ? `<div class="d">${i.h}</div>` : '');
+      row.appendChild(left);
+      let ctl;
+      if (i.t === 'bool') {
+        ctl = document.createElement('div');
+        ctl.className = 'tog' + (VALUES[i.k] ? ' on' : '');
+        ctl.onclick = () => { VALUES[i.k] = !VALUES[i.k]; ctl.classList.toggle('on'); };
+      } else if (i.t === 'select') {
+        ctl = document.createElement('select');
+        i.o.forEach(o => { const op = document.createElement('option'); op.value = o[0]; op.textContent = o[1]; ctl.appendChild(op); });
+        ctl.value = VALUES[i.k];
+        ctl.onchange = () => { VALUES[i.k] = ctl.value; };
+      } else if (i.t === 'int') {
+        ctl = document.createElement('input'); ctl.type = 'number'; ctl.value = VALUES[i.k];
+        ctl.oninput = () => { VALUES[i.k] = ctl.value === '' ? 0 : parseInt(ctl.value, 10); };
+      } else {
+        ctl = document.createElement('input'); ctl.type = 'text'; ctl.value = VALUES[i.k];
+        ctl.oninput = () => {
+          VALUES[i.k] = ctl.value;
+          const s = document.getElementById('tintSw');
+          if (s && i.k === 'tintColor') s.style.background = tintCss();
+        };
+      }
+      row.appendChild(ctl);
+      page.appendChild(row);
+    });
+    content.appendChild(page);
+  });
+  content.scrollTop = scrollTop;
+}
+
+window.curPage = 0;
+
+function flash(text) {
+  const m = document.getElementById('msg');
+  m.textContent = text; m.style.opacity = 1;
+  clearTimeout(window._t); window._t = setTimeout(() => m.style.opacity = 0, 1800);
+}
+
+// The app calls this once to fill the page with the saved values.
+window.loadSettings = function (obj) {
+  Object.keys(obj).forEach(k => { if (k in VALUES) VALUES[k] = obj[k]; });
+  build();
+};
+
+document.getElementById('apply').onclick = () => {
+  const out = {};
+  Object.keys(VALUES).forEach(k => out[k] = VALUES[k]);
+  if (window.chrome && window.chrome.webview) {
+    window.chrome.webview.postMessage(JSON.stringify({cmd:'apply', values:out}));
+  } else {
+    console.log(out);
+  }
+  flash('Applied');
+};
+
+document.getElementById('reset').onclick = () => {
+  PAGES.forEach(p => p.items.forEach(i => { if (i.k) VALUES[i.k] = i.d; }));
+  build();
+  flash('Defaults restored, press Apply to use them');
+};
+
+build();
+</script>
+</body>
+</html>
