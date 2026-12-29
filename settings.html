@@ -48,6 +48,18 @@
 </div>
 
 <script>
+// The six styles, shared by the open and the go back lists.
+const STYLES = [
+  ['flow','Flow (a stream leaves the icon, then widens)'],
+  ['narrow','Narrow Flow (a thinner, slower stream)'],
+  ['hole','Black Hole (the window spirals out of the icon)'],
+  ['box','Expand Box (the window grows flat)'],
+  ['corners','Corners (the corners leave one after another)'],
+  ['curtain','Curtain (opens from left to right)']
+];
+const OPEN_STYLES = STYLES.concat([['classic','Classic (the old stretched style, slower)']]);
+const EASINGS = [['smooth','Smooth'],['spring','Springy, a small overshoot'],['liquid','Liquid, slow then quick then soft']];
+
 // Each setting: key, label, type (bool/int/text/select), default, optional hint, options
 const PAGES = [
  { name:'Dock', items:[
@@ -74,10 +86,17 @@ const PAGES = [
   {k:'cornerRadius', l:'Corner roundness (px)', t:'int', d:16},
   {k:'showBorder', l:'Thin light border', t:'bool', d:true}
  ]},
- { name:'Open animation', items:[
-  {k:'openAnimation', l:'Grow animation when you click an icon', h:'The window grows out of its icon', t:'bool', d:true},
-  {k:'openStyle', l:'Open animation style', t:'select', d:'stretch', o:[['stretch','Stretched (the window bends out of its icon)'],['box','Box (the window grows flat out of its icon)']]},
-  {k:'openDuration', l:'Grow animation length (milliseconds)', t:'int', d:320}
+ { name:'Window animation', items:[
+  {k:'openAnimation', l:'Animation when you click an icon', h:'The window comes out of its icon', t:'bool', d:true},
+  {k:'openStyle', l:'Open style', t:'select', d:'flow', o:OPEN_STYLES},
+  {k:'openEasing', l:'Open easing', t:'select', d:'smooth', o:EASINGS},
+  {k:'openDuration', l:'Open animation length (milliseconds)', t:'int', d:450},
+  {k:'minimizeOnClick', l:'Click the icon of the front window to send it back', h:'The window goes back into its icon with an animation and minimizes', t:'bool', d:true},
+  {k:'separateMinimizeStyle', l:'Use a different style for going back', h:'Off: the open style plays backward', t:'bool', d:false},
+  {k:'minimizeStyle', l:'Going back style', t:'select', d:'flow', o:STYLES},
+  {k:'minimizeEasing', l:'Going back easing', t:'select', d:'smooth', o:EASINGS},
+  {k:'minimizeDuration', l:'Going back length (milliseconds)', t:'int', d:350},
+  {k:'effectOffApps', l:'Apps without the effect', h:'Exe names separated by commas, for example notepad.exe, code.exe', t:'text', d:''}
  ]}
 ];
 
