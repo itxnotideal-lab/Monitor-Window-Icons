@@ -9,6 +9,9 @@
 #include <vector>
 #include <string>
 #include "shim.h"
+
+// The shader bytes and their lengths (g_vsBytes, g_vsLen, g_psBytes, g_psLen)
+// are made by build.yml in shader_data.cpp and linked in, like html_data.cpp.
 #include "mod.wh.cpp"
 #include "settings_window.h"
 
@@ -20,11 +23,6 @@
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "ole32.lib")
-// libraries for renderer.h (the GPU animations)
-#pragma comment(lib, "d3d11.lib")
-#pragma comment(lib, "dxgi.lib")
-#pragma comment(lib, "d3dcompiler.lib")
-#pragma comment(lib, "dxguid.lib")
 
 static const UINT WM_TRAY = WM_APP + 1;
 static UINT g_taskbarCreated = 0;
