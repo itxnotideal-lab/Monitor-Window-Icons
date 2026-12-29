@@ -44,6 +44,12 @@ jobs:
         run: |
           Invoke-WebRequest https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/1.0.3351.48 -OutFile wv2.zip
           Expand-Archive wv2.zip wv2
+      - name: Compile shaders
+        shell: pwsh
+        run: |
+          $fxc = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter fxc.exe | Where-Object { $_.FullName -match 'x64' } | Select-Object -First 1 -ExpandProperty FullName
+          & $fxc /nologo /T vs_4_0 /E vs_main /Vn g_vsBytes /Fh vs.h shaders.hlsl
+          & $fxc /nologo /T ps_4_0 /E ps_main /Vn g_psBytes /Fh ps.h shaders.hlsl
       - name: Compile resources
         shell: cmd
         run: |
@@ -52,7 +58,15 @@ jobs:
         shell: cmd
         run: |
           cl /nologo /O2 /EHsc /std:c++17 /utf-8 /W1 /Iwv2\build\native\include main.cpp html_data.cpp app.res /Fe:MonitorWindowIcons.exe /link /SUBSYSTEM:WINDOWS /MANIFEST:EMBED "/MANIFESTUAC:level='asInvoker' uiAccess='false'" wv2\build\native\x64\WebView2LoaderStatic.lib
+      - name: Build renderer test
+        shell: cmd
+        run: |
+          cl /nologo /O2 /EHsc /std:c++17 /utf-8 /W1 test_renderer.cpp /Fe:test_renderer.exe /link /SUBSYSTEM:WINDOWS user32.lib
       - uses: actions/upload-artifact@v4
         with:
           name: MonitorWindowIcons
           path: MonitorWindowIcons.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RendererTest
+          path: test_renderer.exe
