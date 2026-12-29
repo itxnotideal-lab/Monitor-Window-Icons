@@ -106,11 +106,15 @@ static std::wstring BuildLoadScript() {
         L"iconStartSize",L"iconDelay",
         L"glassStyle",L"tintColor",L"tintStrength",L"overallOpacity",
         L"cornerRadius",L"showBorder",
-        L"openAnimation",L"openStyle",L"openDuration"
+        L"openAnimation",L"openStyle",L"openEasing",L"openDuration",
+        L"minimizeOnClick",L"separateMinimizeStyle",L"minimizeStyle",
+        L"minimizeEasing",L"minimizeDuration",L"effectOffApps"
     };
     static const wchar_t* textKeys[] = { L"position",L"triggerZone",L"animationStyle",
-        L"glassStyle",L"tintColor",L"openStyle" };
-    static const wchar_t* boolKeys[] = { L"animations",L"showBorder",L"openAnimation" };
+        L"glassStyle",L"tintColor",L"openStyle",L"openEasing",L"minimizeStyle",
+        L"minimizeEasing",L"effectOffApps" };
+    static const wchar_t* boolKeys[] = { L"animations",L"showBorder",L"openAnimation",
+        L"minimizeOnClick",L"separateMinimizeStyle" };
     std::wstring s = L"window.loadSettings({";
     bool first = true;
     for (auto k : keys) {
