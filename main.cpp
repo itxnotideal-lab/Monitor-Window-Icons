@@ -1,5 +1,7 @@
 // main.cpp: the standalone exe. It runs the mod code from mod.wh.cpp,
 // adds a tray icon, autostart, and the settings window.
+#define UNICODE
+#define _UNICODE
 #define INITGUID
 #define NOMINMAX
 #define _CRT_SECURE_NO_WARNINGS
