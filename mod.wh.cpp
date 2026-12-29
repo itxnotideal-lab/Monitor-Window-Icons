@@ -259,7 +259,7 @@ static Bitmap* BitmapFor(HWND w) {
     if (SendMessageTimeoutW(w, WM_GETICON, ICON_BIG, 0, SMTO_ABORTIFHUNG, 50, &r) && r)
         return IconBitmap((HICON)r, false);
     HICON h = (HICON)GetClassLongPtrW(w, GCLP_HICON);
-    if (!h) h = LoadIconW(nullptr, IDI_APPLICATION);
+    if (!h) h = LoadIconW(nullptr, (LPCWSTR)IDI_APPLICATION);
     return IconBitmap(h, false);
 }
 
