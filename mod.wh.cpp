@@ -456,6 +456,7 @@ static void Activate(HWND w) {
     DWORD ct = GetCurrentThreadId();
     DWORD ft = GetWindowThreadProcessId(GetForegroundWindow(), nullptr);
     if (ft && ft != ct) AttachThreadInput(ct, ft, TRUE);
+    DwmFlush();
     BringWindowToTop(w);
     SetForegroundWindow(w);
     if (ft && ft != ct) AttachThreadInput(ct, ft, FALSE);
@@ -759,7 +760,7 @@ static bool GpuBegin(HWND w, int idx, const RECT& to, int mode) {
 static void GpuStep() {
     double t = (double)(GetTickCount64() - g_at0);
     if (g_aphase == 2) {
-        if (t > 90) StopAnim();
+        if (t > 160) StopAnim();
         return;
     }
     double p = Clamp01(t / g_gpuDur);
