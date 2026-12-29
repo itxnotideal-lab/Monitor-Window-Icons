@@ -1,9 +1,13 @@
+// main.cpp: the standalone exe. It runs the mod code from mod.wh.cpp,
+// adds a tray icon, autostart, and the settings window.
 #define INITGUID
 #define NOMINMAX
 #define _CRT_SECURE_NO_WARNINGS
+#define MWI_EXE            // turns on the GPU renderer parts of mod.wh.cpp
 #include <windows.h>
 #include <shellapi.h>
 #include <vector>
+#include <string>
 #include "shim.h"
 #include "mod.wh.cpp"
 #include "settings_window.h"
@@ -16,6 +20,11 @@
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "advapi32.lib")
 #pragma comment(lib, "ole32.lib")
+// libraries for renderer.h (the GPU animations)
+#pragma comment(lib, "d3d11.lib")
+#pragma comment(lib, "dxgi.lib")
+#pragma comment(lib, "d3dcompiler.lib")
+#pragma comment(lib, "dxguid.lib")
 
 static const UINT WM_TRAY = WM_APP + 1;
 static UINT g_taskbarCreated = 0;
@@ -25,6 +34,7 @@ static HINSTANCE g_inst = nullptr;
 
 static const wchar_t* TASK_NAME = L"MonitorWindowIcons";
 
+// First start: write every default value into settings.ini.
 static void EnsureSettingsFile() {
     std::wstring path = SettingsPath();
     if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) return;
@@ -32,6 +42,19 @@ static void EnsureSettingsFile() {
         WritePrivateProfileStringW(L"settings", d.key, d.value, path.c_str());
 }
 
+// New settings that an older settings.ini does not have yet are added with their default.
+static void AddMissingSettings() {
+    std::wstring path = SettingsPath();
+    for (auto& d : g_defaults) {
+        wchar_t tmp[8] = {};
+        // the marker string tells us the key is really missing
+        GetPrivateProfileStringW(L"settings", d.key, L"\x01missing", tmp, 8, path.c_str());
+        if (tmp[0] == 1)
+            WritePrivateProfileStringW(L"settings", d.key, d.value, path.c_str());
+    }
+}
+
+// True when settings.ini was changed (by the settings window or by hand).
 static bool SettingsChanged() {
     WIN32_FILE_ATTRIBUTE_DATA a;
     if (!GetFileAttributesExW(SettingsPath().c_str(), GetFileExInfoStandard, &a))
@@ -105,6 +128,7 @@ static LRESULT CALLBACK MainProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     }
     switch (msg) {
     case WM_TIMER:
+        // The settings window and the settings file both end up here.
         if (SettingsChanged()) Wh_ModSettingsChanged();
         return 0;
     case WM_TRAY:
@@ -150,6 +174,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     if (GetLastError() == ERROR_ALREADY_EXISTS) return 0;
 
     EnsureSettingsFile();
+    AddMissingSettings();
     SettingsChanged();
     RefreshAutostartPath();
     if (!Wh_ModInit()) return 1;
