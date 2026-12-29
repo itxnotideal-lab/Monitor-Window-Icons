@@ -37,8 +37,8 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
 
     int round = 0;
     while (!(GetAsyncKeyState(VK_ESCAPE) & 0x8000)) {
-        int style = round % 2;          // 0 genie flow, 1 expand box
-        int easing = (round / 2) % 3;   // 0 smooth, 1 springy, 2 liquid
+        int style = round % 6;          // 0 to 5, see RendererBuildMesh
+        int easing = (round / 6) % 3;   // 0 smooth, 1 springy, 2 liquid
         if (!r.rtv) return 3;
         if (!RendererPlay(r, icon, win, style, easing, 600, true)) return 4;
         Sleep(800);
